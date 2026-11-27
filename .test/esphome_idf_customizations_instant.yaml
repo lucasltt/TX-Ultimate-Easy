@@ -1,0 +1,11 @@
+---
+substitutions:
+  name: tx-custom-instant
+  friendly_name: TX Custom Instant
+  device_format: US
+  gang_count: 4
+  instant_click_mode: true
+
+packages:
+  customizations: !include customizations_common.yaml
+...

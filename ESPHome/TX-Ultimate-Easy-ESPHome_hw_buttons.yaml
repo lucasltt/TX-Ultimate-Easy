@@ -14,6 +14,12 @@
 substitutions:
   invalid_cooldown: 100ms
 
+  instant_click_mode: false
+  # Use it in lambdas as `#if ${INSTANT_CLICK_MODE_ACTIVE}`. The `${}` is required: a bare
+  # `INSTANT_CLICK_MODE_ACTIVE` is not substituted and silently evaluates to `0`.
+  INSTANT_CLICK_MODE_ACTIVE: ${ 1 if instant_click_mode else 0 }
+  INSTANT_CLICK_DEBOUNCE_MS: "500"  # Debounce window per button, instant click mode only, in msec
+
   BUTTON_ACTION_NONE_TEXT: "None"
   BUTTON_1_ACTION_TEXT: "Relay 1 (toggle)"
   BUTTON_2_ACTION_TEXT: "Relay 2 (toggle)"
@@ -27,6 +33,9 @@ substitutions:
   BUTTON_MULTI_CLICK_DELAY: "250"  # The time to wait for another click, in msec
   BUTTON_PRESS_TIMEOUT: "10000"  # Ignore if button is pressed for longer than this time, in msec
   BUTTON_LONG_PRESS_DELAY: "500"  # The time to wait to consider a long press, in msec
+  # Delay before the Button N binary sensors turn off, so a short tap is not lost in the API batch.
+  # Must be longer than `api: batch_delay` (default 100ms); raise it if you raise `batch_delay`.
+  BUTTON_SENSOR_MIN_ON_TIME: 150ms
 
   # Button numbers constants
   BUTTON_1_ID: '1'
@@ -42,29 +51,36 @@ binary_sensor:
     icon: mdi:gesture-tap-box
     platform: template
     internal: ${gang_count < 1}
+    filters:
+      - delayed_off: ${BUTTON_SENSOR_MIN_ON_TIME}
 
   - id: bs_button_2
     name: Button 2
     icon: mdi:gesture-tap-box
     platform: template
     internal: ${gang_count < 2}
+    filters:
+      - delayed_off: ${BUTTON_SENSOR_MIN_ON_TIME}
 
   - id: bs_button_3
     name: Button 3
     icon: mdi:gesture-tap-box
     platform: template
     internal: ${gang_count < 3}
+    filters:
+      - delayed_off: ${BUTTON_SENSOR_MIN_ON_TIME}
 
   - id: bs_button_4
     name: Button 4
     icon: mdi:gesture-tap-box
     platform: template
     internal: ${gang_count < 4}
+    filters:
+      - delayed_off: ${BUTTON_SENSOR_MIN_ON_TIME}
 
 esphome:
-  platformio_options:
-    build_flags:
-      - -D TX_ULTIMATE_EASY_HW_BUTTONS
+  build_flags:
+    - -D TX_ULTIMATE_EASY_HW_BUTTONS
 
 globals:
   # Packed button actions - replaces 4 separate selects
@@ -73,7 +89,8 @@ globals:
     restore_value: true
     initial_value: '4369'  # Binary: 0001000100010001 = all buttons set to option 1 (default action)
     # Bit layout: [button4(4)][button3(4)][button2(4)][button1(4)]
-    # Each button uses 4 bits: 0=None, 1=Toggle, 2=Failsafe, 3-15=Reserved for future options
+    # Each button uses 4 bits: 0=None, 1=Toggle, 2=Failsafe, 3=Cover open, 4=Cover close (cover package),
+    # 5-15=Reserved for future options
 
   - id: button_press_button
     type: uint8_t
@@ -115,6 +132,7 @@ script:
       button: uint8_t
       action: string
       count: uint8_t
+      position: uint8_t  # Touch position of this action, captured when it was triggered
     then:
       - lambda: |-
           // Send event to Home Assistant
@@ -122,7 +140,7 @@ script:
             {"action", action.c_str()},
             {"button_id", std::to_string(button)},
             {"count", std::to_string(count)},
-            {"position", std::to_string(id(button_press_position))}
+            {"position", std::to_string(position)}
           });
           ESP_LOGI("${TAG_HW_BUTTONS}", "Button %" PRIu8 " action: '%s'", button, action.c_str());
           if (action == "click") {
@@ -140,7 +158,13 @@ script:
                 bs_button_4_click_event->publish_state(true);
                 break;
             }
-          } else if (action == "double_click") {
+          }
+          #if ${INSTANT_CLICK_MODE_ACTIVE}
+          // Instant click mode only ever produces single clicks: `touch_on_press_buttons` fires
+          // with a fixed count of 1 and `touch_on_release` performs no long press detection,
+          // so the double click and long press branches are compiled out to save flash.
+          #else   // INSTANT_CLICK_MODE_ACTIVE
+          else if (action == "double_click") {
             switch (button) {
               case ${BUTTON_1_ID}:
                 bs_button_1_double_click_event->publish_state(true);
@@ -171,26 +195,50 @@ script:
                 break;
             }
           }
+          #endif  // INSTANT_CLICK_MODE_ACTIVE
+          #if ${INSTANT_CLICK_MODE_ACTIVE}
+          // Instant click mode: the click already fired on touch-down and the finger may still
+          // be down, so the press state and the button binary sensor must survive until the
+          // physical release. `touch_on_release` performs the cleanup.
+          #else   // INSTANT_CLICK_MODE_ACTIVE
           id(button_press_button) = 0;
           id(button_press_position) = 0;
           id(button_press_start_time) = 0;
           id(last_release_time) = 0;
           id(click_counter) = 0;
           buttons_release->execute();
+          #endif  // INSTANT_CLICK_MODE_ACTIVE
 
   - id: button_click_event
-    mode: restart
+    # Normal mode: `restart` lets each new click of a sequence cancel the pending one, so only the final
+    # click count fires after the multi-click delay.
+    # Instant click mode: `parallel`, as every click is final. With `restart`, a press on another button
+    # arriving before the zero delay resumes would cancel the pending click.
+    mode: ${ "parallel" if instant_click_mode else "restart" }
     parameters:
       button: uint8_t
       click_count: uint8_t
+      position: uint8_t  # Captured on press, as the shared global may change before the delay ends
     then:
-      - delay: !lambda return nr_button_multi_click_delay->state;
+      - delay: !lambda |-
+          // Return `0` (instant) when instant click mode is active
+          #if ${INSTANT_CLICK_MODE_ACTIVE}
+          return 0;
+          #else   // INSTANT_CLICK_MODE_ACTIVE
+          return nr_button_multi_click_delay->state;
+          #endif  // INSTANT_CLICK_MODE_ACTIVE
       - lambda: |-
+          #if ${INSTANT_CLICK_MODE_ACTIVE}
+          // Instant click mode always fires with `click_count` fixed at 1, so the multi-click
+          // naming is resolved at compile time.
+          button_action->execute(button, "click", click_count, position);
+          #else   // INSTANT_CLICK_MODE_ACTIVE
           std::string event_name;
           if (click_count == 1) event_name = "click";
           else if (click_count == 2) event_name = "double_click";
           else event_name = "multiple_click";
-          button_action->execute(button, event_name.c_str(), click_count);
+          button_action->execute(button, event_name.c_str(), click_count, position);
+          #endif  // INSTANT_CLICK_MODE_ACTIVE
           if (click_count == 1 || sw_touch_unified_button_action->state) {
             button_standard_action->execute(button);
           }
@@ -199,6 +247,7 @@ script:
     mode: parallel
     parameters:
       button: uint8_t
+      position: uint8_t
     then:
       - lambda: |-
           if (button < 1 || button > ${gang_count}) {
@@ -206,7 +255,8 @@ script:
             buttons_reset_state->execute();
             return;
           }
-          button_action->execute(button, "long_press", 1);
+          button_click_event->stop();
+          button_action->execute(button, "long_press", 1, position);
           if (sw_touch_unified_button_action->state) {
             button_standard_action->execute(button);
           }
@@ -219,6 +269,7 @@ script:
     # Extended by:
     #   - HW Relays
     #   - ESP-NOW Sender
+    #   - Cover
 
   - id: buttons_release
     mode: restart
@@ -284,6 +335,11 @@ script:
             #else
                                                                 sl_button_4_action->current_option() : "Unknown");
             #endif
+          #if ${INSTANT_CLICK_MODE_ACTIVE}
+          ESP_LOGCONFIG("${TAG_HW_BUTTONS}", "Instant click mode ON - clicks fire on press");
+          #else   // INSTANT_CLICK_MODE_ACTIVE
+          ESP_LOGCONFIG("${TAG_HW_BUTTONS}", "Instant click mode OFF - normal click behavior");
+          #endif  // INSTANT_CLICK_MODE_ACTIVE
 
   - id: !extend dump_config_list_packages
     then:
@@ -299,24 +355,36 @@ script:
 
   - id: !extend restore_from_nvs
     then:
+      # Each button action is stored as a 4-bit index. Indexes not available in the current build (e.g. a cover
+      # action after the cover package is removed) fall back to the default action (index 1).
       - select.set_index:
           id: sl_button_1_action
-          index: !lambda return std::min((uint8_t)(id(button_actions_packed) & 0x0F), (uint8_t)2);
+          index: !lambda |-
+            const size_t index = id(button_actions_packed) & 0x0F;
+            return sl_button_1_action->has_index(index) ? index : 1;
       - select.set_index:
           id: sl_button_2_action
-          index: !lambda return std::min((uint8_t)((id(button_actions_packed) >> 4) & 0x0F), (uint8_t)2);
+          index: !lambda |-
+            const size_t index = (id(button_actions_packed) >> 4) & 0x0F;
+            return sl_button_2_action->has_index(index) ? index : 1;
       - select.set_index:
           id: sl_button_3_action
-          index: !lambda return std::min((uint8_t)((id(button_actions_packed) >> 8) & 0x0F), (uint8_t)2);
+          index: !lambda |-
+            const size_t index = (id(button_actions_packed) >> 8) & 0x0F;
+            return sl_button_3_action->has_index(index) ? index : 1;
       - select.set_index:
           id: sl_button_4_action
-          index: !lambda return std::min((uint8_t)((id(button_actions_packed) >> 12) & 0x0F), (uint8_t)2);
+          index: !lambda |-
+            const size_t index = (id(button_actions_packed) >> 12) & 0x0F;
+            return sl_button_4_action->has_index(index) ? index : 1;
 
   - id: !extend touch_on_multi_touch_release
     then:
       - lambda: |-
           const uint8_t button = id(button_press_button);
           button_click_event->stop();
+          #if !${INSTANT_CLICK_MODE_ACTIVE}
+          // Instant mode has already executed the action on press; a gesture must not repeat it.
           if (sw_touch_unified_button_action->state) {
             if (button >= 1 && button <= ${gang_count}) {
               ESP_LOGI("${TAG_HW_BUTTONS}",
@@ -327,20 +395,23 @@ script:
                        "Multi-touch has no valid preceding button; standard action skipped");
             }
           }
+          #endif  // !INSTANT_CLICK_MODE_ACTIVE
           buttons_reset_state->execute();
 
   - id: !extend touch_on_long_touch_release
     then:
       - lambda: |-
+          #if !${INSTANT_CLICK_MODE_ACTIVE}
           const uint8_t button = id(button_press_button);
           button_click_event->stop();
           if (button >= 1 && button <= ${gang_count}) {
-            button_long_press_event->execute(button);
+            button_long_press_event->execute(button, position);
           } else {
             ESP_LOGW("${TAG_HW_BUTTONS}",
                      "Long touch at position %" PRIu8 " has no valid preceding button", position);
             buttons_reset_state->execute();
           }
+          #endif  // !INSTANT_CLICK_MODE_ACTIVE
 
   - id: !extend touch_on_press
     then:
@@ -356,6 +427,33 @@ script:
       position: uint8_t
     then:
       - lambda: |-
+          // Behaviour depends on "instant click mode"
+          #if ${INSTANT_CLICK_MODE_ACTIVE}
+          // Debounce timestamps are tracked per button (index 0 unused, buttons are 1-based)
+          static uint32_t instant_click_debounce_ts[${BUTTON_4_ID} + 1] = {};
+
+          id(button_press_button) = button;
+          id(button_press_position) = position;
+          id(click_counter) = 1;
+          // Guard the array access; out-of-range buttons carry no click meaning
+          if (button < ${BUTTON_1_ID} || button > ${BUTTON_4_ID}) {
+            return;
+          }
+          // Ignore rapid repeats (debounce) of this button only
+          const uint32_t now = millis();
+          const uint32_t last = instant_click_debounce_ts[button];
+          // A zero timestamp means no press has been accepted for this button yet
+          if (last != 0) {
+            // Handle millis() overflow (wraps after ~49 days)
+            const uint32_t elapsed = (now >= last) ? (now - last) : (UINT32_MAX - last + now + 1);
+            if (elapsed < ${INSTANT_CLICK_DEBOUNCE_MS}) {
+              return;
+            }
+          }
+          // Never store the sentinel back; millis() only returns 0 in the first msec after boot or wrap
+          instant_click_debounce_ts[button] = (now != 0) ? now : 1;
+          button_click_event->execute(button, 1, position);
+          #else  // INSTANT_CLICK_MODE_ACTIVE
           uint32_t current_time = millis();
           // Check if we should start a new click sequence:
           // 1. Previous cycle completed (start_time was reset to 0)
@@ -401,6 +499,7 @@ script:
           // Set press start time for this press (for duration calculation)
           id(button_press_start_time) = current_time;
           id(button_press_button) = button;
+          #endif  // INSTANT_CLICK_MODE_ACTIVE
           // Update binary sensor
           switch (button) {
             case 1:
@@ -420,6 +519,16 @@ script:
   - id: !extend touch_on_release
     then:
       - lambda: |-
+          // Behaviour depends on "instant click mode"
+          #if ${INSTANT_CLICK_MODE_ACTIVE}
+            // Instant click mode: action already fired on press, just clean up
+            buttons_release->execute();
+            id(button_press_start_time) = 0;
+            id(last_release_time) = 0;
+            id(click_counter) = 0;
+            id(button_press_button) = 0;
+            id(button_press_position) = 0;
+          #else   // INSTANT_CLICK_MODE_ACTIVE
           uint32_t current_time = millis();
           buttons_release->execute();
           if (id(button_press_start_time) > 0) {
@@ -439,7 +548,7 @@ script:
               if (id(button_press_button) > 0 && id(button_press_button) <= 4) {
                 // Don't reset start_time here - let button_action reset it after multi-click delay
                 // This allows subsequent presses during the delay to increment the counter
-                button_click_event->execute(id(button_press_button), id(click_counter));
+                button_click_event->execute(id(button_press_button), id(click_counter), id(button_press_position));
               } else {
                 ESP_LOGW("${TAG_HW_BUTTONS}", "Invalid button state, resetting");
                 id(button_press_start_time) = 0;
@@ -451,7 +560,7 @@ script:
               // Long press: anything longer than BUTTON_LONG_PRESS_DELAY (and within timeout) is a long press
               // Validate button is still valid (in case swipe/multi-touch happened)
               if (id(button_press_button) > 0 && id(button_press_button) <= 4) {
-                button_long_press_event->execute(id(button_press_button));
+                button_long_press_event->execute(id(button_press_button), id(button_press_position));
               } else {
                 ESP_LOGW("${TAG_HW_BUTTONS}", "Invalid button state during long press, resetting");
                 id(button_press_start_time) = 0;
@@ -472,6 +581,7 @@ script:
             id(last_release_time) = 0;
             id(click_counter) = 0;
           }
+          #endif  // INSTANT_CLICK_MODE_ACTIVE
 
   - id: !extend touch_swipe_${ID_SWIPE_LEFT_OR_UP_TEXT}
     then:
@@ -492,22 +602,24 @@ switch:
     optimistic: true
     restore_mode: RESTORE_DEFAULT_OFF
 
+.button_select_action_base: &button_select_action_base
+  platform: template
+  optimistic: true
+  restore_value: false
+  disabled_by_default: false
+  entity_category: config
+  icon: mdi:dip-switch
+
 select:
-  - &button_select_action_base
-    id: sl_button_1_action
+  - id: sl_button_1_action
     name: Button 1 action
-    platform: template
     options:
       - "${BUTTON_ACTION_NONE_TEXT}"
       - "${BUTTON_1_ACTION_TEXT}"
       - "${BUTTON_1_ACTION_FAILSAFE_TEXT}"
     initial_option: "${BUTTON_1_ACTION_TEXT}"
-    optimistic: true
-    restore_value: false
     internal: ${gang_count < 1}
-    entity_category: config
-    disabled_by_default: false
-    icon: mdi:dip-switch
+    <<: *button_select_action_base
     on_value:
       then:
         - lambda: |-
@@ -516,7 +628,6 @@ select:
 
   - id: sl_button_2_action
     name: Button 2 action
-    platform: template
     options:
       - "${BUTTON_ACTION_NONE_TEXT}"
       - "${BUTTON_2_ACTION_TEXT}"
@@ -532,7 +643,6 @@ select:
 
   - id: sl_button_3_action
     name: Button 3 action
-    platform: template
     options:
       - "${BUTTON_ACTION_NONE_TEXT}"
       - "${BUTTON_3_ACTION_TEXT}"
@@ -548,7 +658,6 @@ select:
 
   - id: sl_button_4_action
     name: Button 4 action
-    platform: template
     options:
       - "${BUTTON_ACTION_NONE_TEXT}"
       - "${BUTTON_4_ACTION_TEXT}"

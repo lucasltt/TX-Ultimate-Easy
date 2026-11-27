@@ -1,0 +1,16 @@
+---
+# Deterministic local-package coverage for the fork's persistent palettes and touch actions.
+external_components:
+  - source:
+      type: local
+      path: ../components
+    components:
+      - tx_ultimate_easy
+
+packages:
+  common_idf: !include common_idf.yaml
+  core: !include ../ESPHome/TX-Ultimate-Easy-ESPHome_core.yaml
+  relays: !include ../ESPHome/TX-Ultimate-Easy-ESPHome_hw_relays.yaml
+  night_mode: !include ../ESPHome/TX-Ultimate-Easy-ESPHome_night_mode.yaml
+  espnow: !include ../ESPHome/TX-Ultimate-Easy-ESPHome_espnow.yaml
+...

@@ -17,8 +17,8 @@ wifi:
 
 packages:
   remote_package:
-    url: https://github.com/edwardtfn/TX-Ultimate-Easy
-    ref: stable  # Or you can specify a version, like `ref: v2024.12.6` or `ref: latest` to the latest non-stable
+    url: https://github.com/lucasltt/TX-Ultimate-Easy
+    ref: main  # Use a commit from this fork to pin the firmware and its custom LED controls.
     refresh: 5min
     files:
       - ESPHome/TX-Ultimate-Easy-ESPHome_core.yaml                  # Core (essential) packages

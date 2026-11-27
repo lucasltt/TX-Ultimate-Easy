@@ -210,9 +210,8 @@ binary_sensor:
             state: OFF  # yamllint disable-line rule:truthy
 
 esphome:
-  platformio_options:
-    build_flags:
-      - -D TX_ULTIMATE_EASY_HW_TOUCH
+  build_flags:
+    - -D TX_ULTIMATE_EASY_HW_TOUCH
 
 number:
   - id: nr_touch_duration
@@ -362,6 +361,7 @@ switch:
     pin:
       number: GPIO5
       inverted: true
+      ignore_strapping_warning: true
     restore_mode: ALWAYS_ON
     internal: false
     entity_category: config
@@ -378,13 +378,15 @@ tx_ultimate_easy:
           ESP_LOGI("${TAG_HW_TOUCH}", "Long-touch released at position %" PRIu8, touch_position);
           touch_on_long_touch_release->execute(touch_position);
         }
+        // A long touch is still the release of a press: run the same release handling, so the
+        // button state and binary sensor are cleared and the press duration is evaluated.
+        touch_on_release->execute();
 
   on_multi_touch_release:
     then:
       - lambda: |-
           esphome::tx_ultimate_easy::fire_ha_event("touch", "multi_touch", {
-            {"action", "release"},
-            {"position", std::to_string(touch.x)}
+            {"action", "release"}
           });
           ESP_LOGI("${TAG_HW_TOUCH}", "Multi-touch released");
           touch_on_multi_touch_release->execute();
@@ -412,7 +414,10 @@ tx_ultimate_easy:
           esphome::tx_ultimate_easy::fire_ha_event("touch", "swipe", {
             {"action", "${ID_SWIPE_LEFT_OR_UP_TEXT}"},
             {"swipe-direction", "${ID_SWIPE_LEFT_OR_UP_TEXT}"},
-            {"position", std::to_string(touch.x)}
+            {"swipe-from", std::to_string(touch.swipe_from)},
+            {"swipe-to", std::to_string(touch.swipe_to)},
+            {"swipe-from-button", std::to_string(touch.swipe_from_button)},
+            {"swipe-to-button", std::to_string(touch.swipe_to_button)}
           });
           ESP_LOGI("${TAG_HW_TOUCH}", "Swipe ${ID_SWIPE_LEFT_OR_UP_TEXT}");
           touch_swipe_${ID_SWIPE_LEFT_OR_UP_TEXT}->execute();
@@ -423,7 +428,10 @@ tx_ultimate_easy:
           esphome::tx_ultimate_easy::fire_ha_event("touch", "swipe", {
             {"action", "${ID_SWIPE_RIGHT_OR_DOWN_TEXT}"},
             {"swipe-direction", "${ID_SWIPE_RIGHT_OR_DOWN_TEXT}"},
-            {"position", std::to_string(touch.x)}
+            {"swipe-from", std::to_string(touch.swipe_from)},
+            {"swipe-to", std::to_string(touch.swipe_to)},
+            {"swipe-from-button", std::to_string(touch.swipe_from_button)},
+            {"swipe-to-button", std::to_string(touch.swipe_to_button)}
           });
           ESP_LOGI("${TAG_HW_TOUCH}", "Swipe ${ID_SWIPE_RIGHT_OR_DOWN_TEXT}");
           touch_swipe_${ID_SWIPE_RIGHT_OR_DOWN_TEXT}->execute();

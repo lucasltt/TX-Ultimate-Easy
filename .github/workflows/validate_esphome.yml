@@ -33,9 +33,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
-        uses: actions/checkout@main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Setup Python
-        uses: actions/setup-python@main
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: '3.11'
       - name: Install Yamllint
@@ -43,15 +45,35 @@ jobs:
       - name: Validate YAML files
         run: find . -name "*.yaml" -exec yamllint -c ./.rules/yamllint.yml {} +
 
+  validate_fork_customizations:
+    name: "Fork LED and touch configuration contract"
+    needs: code_scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Install ESPHome
+        run: python -m pip install esphome==2026.11.0
+      - name: Validate fork configuration and generate C++
+        run: python tests/validate_customizations.py
+
   # Arduino Framework - Foundation (latest)
   build_ard_core:
     name: "🏗️ Arduino Core (latest)"
     needs: code_scan
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build Arduino Core - latest
-        uses: esphome/build-action@main
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
         with:
           yaml-file: ".test/esphome_ard_core.yaml"
           version: latest
@@ -62,9 +84,11 @@ jobs:
     if: ${{ success() && (github.event_name != 'workflow_dispatch' || github.event.inputs.skip_dev != 'true') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build Arduino Core - dev
-        uses: esphome/build-action@main
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
         with:
           yaml-file: ".test/esphome_ard_core.yaml"
           version: dev
@@ -73,9 +97,11 @@ jobs:
     needs: build_ard_core
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build Arduino Basic - latest
-        uses: esphome/build-action@main
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
         with:
           yaml-file: ".test/esphome_ard_basic.yaml"
           version: latest
@@ -86,9 +112,11 @@ jobs:
     if: ${{ success() && (github.event_name != 'workflow_dispatch' || github.event.inputs.skip_dev != 'true') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build Arduino Basic - dev
-        uses: esphome/build-action@main
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
         with:
           yaml-file: ".test/esphome_ard_basic.yaml"
           version: dev
@@ -98,11 +126,27 @@ jobs:
     needs: build_ard_basic
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build Arduino HW LEDs Individual - latest
-        uses: esphome/build-action@main
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
         with:
           yaml-file: ".test/esphome_ard_hw_leds_individual.yaml"
+          version: latest
+
+  build_ard_cover:
+    name: "Arduino Cover (latest)"
+    needs: build_ard_basic
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build Arduino Cover - latest
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
+        with:
+          yaml-file: ".test/esphome_ard_cover.yaml"
           version: latest
 
   build_ard_hw_relays:
@@ -110,9 +154,11 @@ jobs:
     needs: build_ard_basic
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build Arduino HW Relays - latest
-        uses: esphome/build-action@main
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
         with:
           yaml-file: ".test/esphome_ard_hw_relays.yaml"
           version: latest
@@ -122,9 +168,11 @@ jobs:
     needs: build_ard_basic
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build Arduino HW Speaker - latest
-        uses: esphome/build-action@main
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
         with:
           yaml-file: ".test/esphome_ard_hw_speaker.yaml"
           version: latest
@@ -134,9 +182,11 @@ jobs:
     needs: build_ard_basic
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build Arduino HW Vibration - latest
-        uses: esphome/build-action@main
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
         with:
           yaml-file: ".test/esphome_ard_hw_vibration.yaml"
           version: latest
@@ -146,9 +196,11 @@ jobs:
     needs: build_ard_basic
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build Arduino BLE Proxy - latest
-        uses: esphome/build-action@main
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
         with:
           yaml-file: ".test/esphome_ard_ble_proxy.yaml"
           version: latest
@@ -159,9 +211,11 @@ jobs:
     if: ${{ success() && (github.event_name != 'workflow_dispatch' || github.event.inputs.skip_dev != 'true') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build Arduino BLE Proxy - dev
-        uses: esphome/build-action@main
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
         with:
           yaml-file: ".test/esphome_ard_ble_proxy.yaml"
           version: dev
@@ -171,9 +225,11 @@ jobs:
     needs: build_ard_core
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build Arduino ESPNow example - latest
-        uses: esphome/build-action@main
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
         with:
           yaml-file: ".test/esphome_ard_espnow_example.yaml"
           version: latest
@@ -184,9 +240,11 @@ jobs:
     if: ${{ success() && (github.event_name != 'workflow_dispatch' || github.event.inputs.skip_dev != 'true') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build Arduino ESPNow example - dev
-        uses: esphome/build-action@main
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
         with:
           yaml-file: ".test/esphome_ard_espnow_example.yaml"
           version: dev
@@ -196,9 +254,11 @@ jobs:
     needs: build_ard_espnow_example_latest
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build Arduino ESPNow sender - latest
-        uses: esphome/build-action@main
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
         with:
           yaml-file: ".test/esphome_ard_espnow_sender.yaml"
           version: latest
@@ -209,9 +269,11 @@ jobs:
     if: ${{ success() && (github.event_name != 'workflow_dispatch' || github.event.inputs.skip_dev != 'true') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build Arduino ESPNow sender - dev
-        uses: esphome/build-action@main
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
         with:
           yaml-file: ".test/esphome_ard_espnow_sender.yaml"
           version: dev
@@ -221,9 +283,11 @@ jobs:
     needs: build_ard_espnow_example_latest
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build Arduino ESPNow receiver - latest
-        uses: esphome/build-action@main
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
         with:
           yaml-file: ".test/esphome_ard_espnow_receiver.yaml"
           version: latest
@@ -234,11 +298,28 @@ jobs:
     if: ${{ success() && (github.event_name != 'workflow_dispatch' || github.event.inputs.skip_dev != 'true') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build Arduino ESPNow receiver - dev
-        uses: esphome/build-action@main
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
         with:
           yaml-file: ".test/esphome_ard_espnow_receiver.yaml"
+          version: dev
+
+  build_ard_instant_click_mode_dev:
+    name: "⚡ Arduino Instant Click Mode (dev)"
+    needs: build_ard_core_dev
+    if: ${{ success() && (github.event_name != 'workflow_dispatch' || github.event.inputs.skip_dev != 'true') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build Arduino Instant Click Mode - dev
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
+        with:
+          yaml-file: ".test/esphome_ard_instant_click_mode.yaml"
           version: dev
 
   # IDF Framework - Foundation (latest)
@@ -247,9 +328,11 @@ jobs:
     needs: code_scan
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build IDF Core - latest
-        uses: esphome/build-action@main
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
         with:
           yaml-file: ".test/esphome_idf_core.yaml"
           version: latest
@@ -260,9 +343,11 @@ jobs:
     if: ${{ success() && (github.event_name != 'workflow_dispatch' || github.event.inputs.skip_dev != 'true') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build IDF Core - dev
-        uses: esphome/build-action@main
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
         with:
           yaml-file: ".test/esphome_idf_core.yaml"
           version: dev
@@ -272,9 +357,11 @@ jobs:
     needs: build_idf_core
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build IDF Basic - latest
-        uses: esphome/build-action@main
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
         with:
           yaml-file: ".test/esphome_idf_basic.yaml"
           version: latest
@@ -285,9 +372,11 @@ jobs:
     if: ${{ success() && (github.event_name != 'workflow_dispatch' || github.event.inputs.skip_dev != 'true') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build IDF Basic - dev
-        uses: esphome/build-action@main
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
         with:
           yaml-file: ".test/esphome_idf_basic.yaml"
           version: dev
@@ -297,11 +386,27 @@ jobs:
     needs: build_idf_basic
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build IDF HW LEDs Individual - latest
-        uses: esphome/build-action@main
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
         with:
           yaml-file: ".test/esphome_idf_hw_leds_individual.yaml"
+          version: latest
+
+  build_idf_cover:
+    name: "IDF Cover (latest)"
+    needs: build_idf_basic
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build IDF Cover - latest
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
+        with:
+          yaml-file: ".test/esphome_idf_cover.yaml"
           version: latest
 
   build_idf_hw_relays:
@@ -309,9 +414,11 @@ jobs:
     needs: build_idf_basic
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build IDF HW Relays - latest
-        uses: esphome/build-action@main
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
         with:
           yaml-file: ".test/esphome_idf_hw_relays.yaml"
           version: latest
@@ -321,9 +428,11 @@ jobs:
     needs: build_idf_basic
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build IDF HW Speaker - latest
-        uses: esphome/build-action@main
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
         with:
           yaml-file: ".test/esphome_idf_hw_speaker.yaml"
           version: latest
@@ -333,9 +442,11 @@ jobs:
     needs: build_idf_basic
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build IDF HW Vibration - latest
-        uses: esphome/build-action@main
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
         with:
           yaml-file: ".test/esphome_idf_hw_vibration.yaml"
           version: latest
@@ -345,9 +456,11 @@ jobs:
     needs: build_idf_basic
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build IDF BLE Proxy - latest
-        uses: esphome/build-action@main
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
         with:
           yaml-file: ".test/esphome_idf_ble_proxy.yaml"
           version: latest
@@ -358,9 +471,11 @@ jobs:
     if: ${{ success() && (github.event_name != 'workflow_dispatch' || github.event.inputs.skip_dev != 'true') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build IDF BLE Proxy - dev
-        uses: esphome/build-action@main
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
         with:
           yaml-file: ".test/esphome_idf_ble_proxy.yaml"
           version: dev
@@ -370,9 +485,11 @@ jobs:
     needs: build_idf_core
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build IDF ESPNow example - latest
-        uses: esphome/build-action@main
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
         with:
           yaml-file: ".test/esphome_idf_espnow_example.yaml"
           version: latest
@@ -383,9 +500,11 @@ jobs:
     if: ${{ success() && (github.event_name != 'workflow_dispatch' || github.event.inputs.skip_dev != 'true') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build IDF ESPNow example - dev
-        uses: esphome/build-action@main
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
         with:
           yaml-file: ".test/esphome_idf_espnow_example.yaml"
           version: dev
@@ -395,9 +514,11 @@ jobs:
     needs: build_idf_espnow_example_latest
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build IDF ESPNow sender - latest
-        uses: esphome/build-action@main
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
         with:
           yaml-file: ".test/esphome_idf_espnow_sender.yaml"
           version: latest
@@ -408,9 +529,11 @@ jobs:
     if: ${{ success() && (github.event_name != 'workflow_dispatch' || github.event.inputs.skip_dev != 'true') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build IDF ESPNow sender - dev
-        uses: esphome/build-action@main
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
         with:
           yaml-file: ".test/esphome_idf_espnow_sender.yaml"
           version: dev
@@ -420,9 +543,11 @@ jobs:
     needs: build_idf_espnow_example_latest
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build IDF ESPNow receiver - latest
-        uses: esphome/build-action@main
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
         with:
           yaml-file: ".test/esphome_idf_espnow_receiver.yaml"
           version: latest
@@ -433,11 +558,28 @@ jobs:
     if: ${{ success() && (github.event_name != 'workflow_dispatch' || github.event.inputs.skip_dev != 'true') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build IDF ESPNow receiver - dev
-        uses: esphome/build-action@main
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
         with:
           yaml-file: ".test/esphome_idf_espnow_receiver.yaml"
+          version: dev
+
+  build_idf_instant_click_mode_dev:
+    name: "⚡ IDF Instant Click Mode (dev)"
+    needs: build_idf_core_dev
+    if: ${{ success() && (github.event_name != 'workflow_dispatch' || github.event.inputs.skip_dev != 'true') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build IDF Instant Click Mode - dev
+        uses: esphome/build-action@ae5408cdbc4f70692bf8e345c4982bca05a93667  # v8.1.0
+        with:
+          yaml-file: ".test/esphome_idf_instant_click_mode.yaml"
           version: dev
 
 
@@ -450,6 +592,7 @@ jobs:
       - build_ard_basic
       - build_ard_basic_dev
       - build_ard_hw_leds_individual
+      - build_ard_cover
       - build_ard_hw_relays
       - build_ard_hw_speaker
       - build_ard_hw_vibration
@@ -461,6 +604,7 @@ jobs:
       - build_ard_espnow_sender_dev
       - build_ard_espnow_receiver_latest
       - build_ard_espnow_receiver_dev
+      - build_ard_instant_click_mode_dev
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -473,6 +617,7 @@ jobs:
           [ "${{ needs.build_ard_core.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
           [ "${{ needs.build_ard_basic.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
           [ "${{ needs.build_ard_hw_leds_individual.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
+          [ "${{ needs.build_ard_cover.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
           [ "${{ needs.build_ard_hw_relays.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
           [ "${{ needs.build_ard_hw_speaker.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
           [ "${{ needs.build_ard_hw_vibration.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
@@ -480,7 +625,7 @@ jobs:
           [ "${{ needs.build_ard_espnow_example_latest.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
           [ "${{ needs.build_ard_espnow_sender_latest.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
           [ "${{ needs.build_ard_espnow_receiver_latest.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
-          TOTAL=$((TOTAL + 10))
+          TOTAL=$((TOTAL + 11))
 
           # Count dev builds (if not skipped)
           if [ "${{ github.event.inputs.skip_dev }}" != "true" ]; then
@@ -490,7 +635,8 @@ jobs:
             [ "${{ needs.build_ard_espnow_example_dev.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
             [ "${{ needs.build_ard_espnow_sender_dev.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
             [ "${{ needs.build_ard_espnow_receiver_dev.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
-            TOTAL=$((TOTAL + 6))
+            [ "${{ needs.build_ard_instant_click_mode_dev.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
+            TOTAL=$((TOTAL + 7))
           fi
 
           echo "🤖 Arduino Framework: $SUCCESS/$TOTAL builds passed"
@@ -510,6 +656,7 @@ jobs:
       - build_idf_basic
       - build_idf_basic_dev
       - build_idf_hw_leds_individual
+      - build_idf_cover
       - build_idf_hw_relays
       - build_idf_hw_speaker
       - build_idf_hw_vibration
@@ -521,6 +668,7 @@ jobs:
       - build_idf_espnow_sender_dev
       - build_idf_espnow_receiver_latest
       - build_idf_espnow_receiver_dev
+      - build_idf_instant_click_mode_dev
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -533,6 +681,7 @@ jobs:
           [ "${{ needs.build_idf_core.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
           [ "${{ needs.build_idf_basic.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
           [ "${{ needs.build_idf_hw_leds_individual.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
+          [ "${{ needs.build_idf_cover.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
           [ "${{ needs.build_idf_hw_relays.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
           [ "${{ needs.build_idf_hw_speaker.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
           [ "${{ needs.build_idf_hw_vibration.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
@@ -540,7 +689,7 @@ jobs:
           [ "${{ needs.build_idf_espnow_example_latest.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
           [ "${{ needs.build_idf_espnow_sender_latest.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
           [ "${{ needs.build_idf_espnow_receiver_latest.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
-          TOTAL=$((TOTAL + 10))
+          TOTAL=$((TOTAL + 11))
 
           # Count dev builds (if not skipped)
           if [ "${{ github.event.inputs.skip_dev }}" != "true" ]; then
@@ -550,7 +699,8 @@ jobs:
             [ "${{ needs.build_idf_espnow_example_dev.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
             [ "${{ needs.build_idf_espnow_sender_dev.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
             [ "${{ needs.build_idf_espnow_receiver_dev.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
-            TOTAL=$((TOTAL + 6))
+            [ "${{ needs.build_idf_instant_click_mode_dev.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
+            TOTAL=$((TOTAL + 7))
           fi
 
           echo "🔧 ESP-IDF Framework: $SUCCESS/$TOTAL builds passed"
@@ -568,6 +718,7 @@ jobs:
       - build_ard_core
       - build_ard_basic
       - build_ard_hw_leds_individual
+      - build_ard_cover
       - build_ard_hw_relays
       - build_ard_hw_speaker
       - build_ard_hw_vibration
@@ -578,6 +729,7 @@ jobs:
       - build_idf_core
       - build_idf_basic
       - build_idf_hw_leds_individual
+      - build_idf_cover
       - build_idf_hw_relays
       - build_idf_hw_speaker
       - build_idf_hw_vibration
@@ -591,12 +743,13 @@ jobs:
       - name: Latest ESPHome Results
         run: |
           SUCCESS=0
-          TOTAL=20
+          TOTAL=22
 
           # Arduino Latest builds
           [ "${{ needs.build_ard_core.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
           [ "${{ needs.build_ard_basic.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
           [ "${{ needs.build_ard_hw_leds_individual.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
+          [ "${{ needs.build_ard_cover.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
           [ "${{ needs.build_ard_hw_relays.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
           [ "${{ needs.build_ard_hw_speaker.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
           [ "${{ needs.build_ard_hw_vibration.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
@@ -609,6 +762,7 @@ jobs:
           [ "${{ needs.build_idf_core.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
           [ "${{ needs.build_idf_basic.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
           [ "${{ needs.build_idf_hw_leds_individual.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
+          [ "${{ needs.build_idf_cover.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
           [ "${{ needs.build_idf_hw_relays.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
           [ "${{ needs.build_idf_hw_speaker.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
           [ "${{ needs.build_idf_hw_vibration.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
@@ -635,19 +789,21 @@ jobs:
       - build_ard_espnow_example_dev
       - build_ard_espnow_sender_dev
       - build_ard_espnow_receiver_dev
+      - build_ard_instant_click_mode_dev
       - build_idf_core_dev
       - build_idf_basic_dev
       - build_idf_ble_proxy_dev
       - build_idf_espnow_example_dev
       - build_idf_espnow_sender_dev
       - build_idf_espnow_receiver_dev
+      - build_idf_instant_click_mode_dev
     if: ${{ always() && (github.event_name != 'workflow_dispatch' || github.event.inputs.skip_dev != 'true') }}
     runs-on: ubuntu-latest
     steps:
       - name: Dev ESPHome Results
         run: |
           SUCCESS=0
-          TOTAL=12
+          TOTAL=14
 
           # Arduino Dev builds
           [ "${{ needs.build_ard_core_dev.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
@@ -656,6 +812,7 @@ jobs:
           [ "${{ needs.build_ard_espnow_example_dev.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
           [ "${{ needs.build_ard_espnow_sender_dev.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
           [ "${{ needs.build_ard_espnow_receiver_dev.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
+          [ "${{ needs.build_ard_instant_click_mode_dev.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
 
           # ESP-IDF Dev builds
           [ "${{ needs.build_idf_core_dev.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
@@ -664,6 +821,7 @@ jobs:
           [ "${{ needs.build_idf_espnow_example_dev.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
           [ "${{ needs.build_idf_espnow_sender_dev.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
           [ "${{ needs.build_idf_espnow_receiver_dev.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
+          [ "${{ needs.build_idf_instant_click_mode_dev.result }}" == "success" ] && SUCCESS=$((SUCCESS + 1))
 
           echo "🚀 ESPHome (Dev): $SUCCESS/$TOTAL builds passed"
 

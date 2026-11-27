@@ -1,0 +1,13 @@
+---
+substitutions:
+  name: tx-custom-cover
+  friendly_name: TX Custom Cover
+  device_format: US
+  gang_count: 4
+  relay_1_mode: disabled
+  relay_2_mode: disabled
+
+packages:
+  customizations: !include customizations_common.yaml
+  cover: !include ../ESPHome/TX-Ultimate-Easy-ESPHome_cover.yaml
+...

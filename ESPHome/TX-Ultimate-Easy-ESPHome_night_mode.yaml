@@ -14,71 +14,34 @@
 substitutions:
   night_mode_light_transition_length: 500ms
   night_mode_sync_leds_delay: 20ms
+  # Safety bound for the fade-out wait; must be longer than the transition itself.
+  night_mode_light_off_timeout: 2s
+  night_mode_light_default_transition_length: 0s
+
+  night_mode_red: '80%'
+  night_mode_green: '50%'
+  night_mode_blue: '0%'
+  night_mode_brightness: '15%'
 
 esphome:
+  build_flags:
+    - -D TX_ULTIMATE_EASY_NIGHT_MODE
   on_boot:
-    # priority: -200 ensures all hardware components are ready before we touch LEDs.
-    priority: -200
-    then:
-      - if:
-          condition:
-            lambda: "return sw_night_mode->state;"
-          then:
-            - script.execute: night_mode_apply
-  platformio_options:
-    build_flags:
-      - -D TX_ULTIMATE_EASY_NIGHT_MODE
+    - priority: -200  # Ensures all hardware components are ready before we touch LEDs.
+      then:
+        - script.execute: night_mode_apply
 
-globals:
-  # ─── LED color/brightness snapshot ─ persists across reboots so the color ───
-  # ─── can be re-applied without depending on the light partition state.    ───
-  # ─── Stored as uint8_t (0-255) to save NVS space; converted to/from the    ───
-  # ─── 0.0-1.0 float range used by the light component at runtime.           ───
-  - id: night_mode_red
-    type: uint8_t
-    restore_value: true
-    initial_value: '204'  # 0.8 * 255
-  - id: night_mode_green
-    type: uint8_t
-    restore_value: true
-    initial_value: '128'  # 0.5 * 255 (rounded)
-  - id: night_mode_blue
-    type: uint8_t
-    restore_value: true
-    initial_value: '0'    # 0.0 * 255
-  - id: night_mode_brightness
-    type: uint8_t
-    restore_value: true
-    initial_value: '26'   # 0.1 * 255 (rounded)
+preferences:
+  flash_write_interval: 1s
 
 output:
   # No-op outputs backing the virtual color picker.
   # The rgb light platform requires float outputs; these intentionally do nothing
-  # because color is read from current_values at snapshot time, not from outputs.
-  - id: out_night_mode_red
+  - id: out_night_mode
     platform: template
     type: float
     write_action:
-      - lambda: |-
-          if (sw_night_mode->state) {
-            night_mode_sync_leds->execute();
-          }
-  - id: out_night_mode_green
-    platform: template
-    type: float
-    write_action:
-      - lambda: |-
-          if (sw_night_mode->state) {
-            night_mode_sync_leds->execute();
-          }
-  - id: out_night_mode_blue
-    platform: template
-    type: float
-    write_action:
-      - lambda: |-
-          if (sw_night_mode->state) {
-            night_mode_sync_leds->execute();
-          }
+      - script.execute: night_mode_sync_leds
 
 light:
   # Virtual RGB color picker — stores color preference, never drives hardware.
@@ -86,15 +49,25 @@ light:
   - id: light_night_mode
     name: "Night Mode - Color"
     platform: rgb
-    red: out_night_mode_red
-    green: out_night_mode_green
-    blue: out_night_mode_blue
+    red: out_night_mode
+    green: out_night_mode
+    blue: out_night_mode
     icon: mdi:weather-night
     restore_mode: RESTORE_DEFAULT_OFF
+    default_transition_length: ${night_mode_light_default_transition_length}
+    # No effect on the LEDs; shares the LED gamma table to avoid a second one in flash.
+    gamma_correct: ${LIGHT_GAMMA_CORRECT}
+    initial_state:
+      color_mode: RGB
+      red: ${night_mode_red}
+      green: ${night_mode_green}
+      blue: ${night_mode_blue}
+      brightness: ${night_mode_brightness}
 
   # Internal partition that drives the physical strip while Night Mode is active.
   - id: light_night_mode_leds
     platform: partition
+    gamma_correct: ${LIGHT_GAMMA_CORRECT}
     internal: true
     restore_mode: RESTORE_DEFAULT_OFF
     segments:
@@ -106,25 +79,35 @@ script:
   # Apply the stored night mode color/brightness to the night mode light.
   # Waits for relay boot initialization so it is safe to call from on_boot.
   - id: night_mode_apply
+    mode: restart
     then:
-      # Bounded wait for relay boot initialization. script.wait has no timeout, so
-      # wait_until is used as defense-in-depth against an indefinite block on boot.
-      - wait_until:
-          condition:
-            lambda: return id(boot_initialization_relays);
-          timeout: 10s
-      # Re-check the flag: night mode may have been disabled while we were waiting.
       - if:
           condition:
-            lambda: "return sw_night_mode->state;"
+            lambda: return sw_night_mode->state && !lights_all->remote_values.is_on();
           then:
-            - light.turn_on:
-                id: light_night_mode_leds
-                red: !lambda "return id(night_mode_red) / 255.0f;"
-                green: !lambda "return id(night_mode_green) / 255.0f;"
-                blue: !lambda "return id(night_mode_blue) / 255.0f;"
-                brightness: !lambda "return id(night_mode_brightness) / 255.0f;"
-                transition_length: ${night_mode_light_transition_length}
+            # Bounded wait for relay boot initialization. script.wait has no timeout, so
+            # wait_until is used as defense-in-depth against an indefinite block on boot.
+            - wait_until:
+                condition:
+                  lambda: return id(boot_initialization_relays);
+                timeout: 10s
+            # Re-check the flag: night mode may have been disabled while we were waiting.
+            - if:
+                condition:
+                  lambda: return sw_night_mode->state && !lights_all->remote_values.is_on();
+                then:
+                  - light.turn_on:
+                      id: light_night_mode_leds
+                      red: !lambda "return id(light_night_mode).current_values.get_red();"
+                      green: !lambda "return id(light_night_mode).current_values.get_green();"
+                      blue: !lambda "return id(light_night_mode).current_values.get_blue();"
+                      brightness: !lambda "return id(light_night_mode).current_values.get_brightness();"
+                      transition_length: ${night_mode_light_transition_length}
+                  - lambda: |-
+                      #ifdef TX_ULTIMATE_EASY_HW_RELAYS
+                      // Show the relay LEDs over the Night Mode color, if enabled (waits for the transition)
+                      night_mode_relay_leds_paint->execute();
+                      #endif  // TX_ULTIMATE_EASY_HW_RELAYS
 
   # Called by each template output write_action whenever the color picker value changes.
   # Debounced so the three channel writes (R, G, B) collapse into one LED update.
@@ -135,20 +118,20 @@ script:
       - delay: ${night_mode_sync_leds_delay}
       - if:
           condition:
-            lambda: "return sw_night_mode->state;"
+            lambda: return sw_night_mode->state && !lights_all->remote_values.is_on();
           then:
-            - lambda: |-
-                id(night_mode_red)        = static_cast<uint8_t>(id(light_night_mode).current_values.get_red()        * 255.0f + 0.5f);  // add 0.5 for rounding to nearest integer
-                id(night_mode_green)      = static_cast<uint8_t>(id(light_night_mode).current_values.get_green()      * 255.0f + 0.5f);
-                id(night_mode_blue)       = static_cast<uint8_t>(id(light_night_mode).current_values.get_blue()       * 255.0f + 0.5f);
-                id(night_mode_brightness) = static_cast<uint8_t>(id(light_night_mode).current_values.get_brightness() * 255.0f + 0.5f);
             - light.turn_on:
                 id: light_night_mode_leds
-                red: !lambda "return id(night_mode_red) / 255.0f;"
-                green: !lambda "return id(night_mode_green) / 255.0f;"
-                blue: !lambda "return id(night_mode_blue) / 255.0f;"
-                brightness: !lambda "return id(night_mode_brightness) / 255.0f;"
+                red: !lambda "return id(light_night_mode).current_values.get_red();"
+                green: !lambda "return id(light_night_mode).current_values.get_green();"
+                blue: !lambda "return id(light_night_mode).current_values.get_blue();"
+                brightness: !lambda "return id(light_night_mode).current_values.get_brightness();"
                 transition_length: ${night_mode_light_transition_length}
+            - lambda: |-
+                #ifdef TX_ULTIMATE_EASY_HW_RELAYS
+                // Show the relay LEDs over the new Night Mode color, if enabled (waits for the transition)
+                night_mode_relay_leds_paint->execute();
+                #endif  // TX_ULTIMATE_EASY_HW_RELAYS
 
 switch:
   # ── Main control (no entity_category → appears in main entity list) ───────
@@ -161,32 +144,44 @@ switch:
     restore_mode: RESTORE_DEFAULT_OFF
     on_turn_on:
       then:
-        - lambda: |-
-            // Snapshot the virtual color picker into globals so night_mode_apply can
-            // drive light_night_mode_leds (the physical partition).
-            // Only overwrite if the color picker is on — skip if the user hasn't configured
-            // a color yet, keeping the last saved values intact.
-            // Values are scaled from 0.0-1.0 float to 0-255 uint8_t for compact NVS storage.
-            if (id(light_night_mode).current_values.is_on()) {
-              id(night_mode_red)        = static_cast<uint8_t>(id(light_night_mode).current_values.get_red()        * 255.0f + 0.5f);  // add 0.5 for rounding to nearest integer
-              id(night_mode_green)      = static_cast<uint8_t>(id(light_night_mode).current_values.get_green()      * 255.0f + 0.5f);
-              id(night_mode_blue)       = static_cast<uint8_t>(id(light_night_mode).current_values.get_blue()       * 255.0f + 0.5f);
-              id(night_mode_brightness) = static_cast<uint8_t>(id(light_night_mode).current_values.get_brightness() * 255.0f + 0.5f);
-            }
-            night_mode_apply->execute();
+        - script.execute: night_mode_apply
     on_turn_off:
       then:
-        - lambda: |-
-            // No need to clear the snapshot values - they will be overwritten next time night mode is enabled.
-            night_mode_apply->stop();  // stop in case we're in the middle of a transition
-            light_night_mode_leds->turn_off().perform();
-            // Restore independent US Top/Bottom power states and then repaint the
-            // relay indicators using their saved color/brightness palettes.
-            #if TX_ULTIMATE_EASY_IS_US_MODEL
-            led_groups_restore->execute();
-            #else
-            show_relay_status->execute();
-            #endif
+        # Stop the apply script in case we are in the middle of a transition.
+        - script.stop: night_mode_apply
+        - script.stop: night_mode_sync_leds
+        - if:
+            condition:
+              lambda: return lights_all->remote_values.is_on();
+            then:
+              # A fading Night Mode partition would overwrite Lights (all).
+              # Cancel it immediately and let the priority renderer repaint.
+              - light.turn_off:
+                  id: light_night_mode_leds
+                  transition_length: 0s
+            else:
+              - light.turn_off:
+                  id: light_night_mode_leds
+                  transition_length: ${night_mode_light_transition_length}
+        # The night mode partition spans the whole strip and keeps writing to it
+        # until the fade-out completes, so an earlier repaint would be overwritten.
+        # The timeout is defense-in-depth only: it should never be reached.
+        - wait_until:
+            condition:
+              - light.is_off: light_night_mode_leds
+            timeout: ${night_mode_light_off_timeout}
+        - if:
+            condition:
+              switch.is_off: sw_night_mode
+            then:
+              - if:
+                  condition:
+                    lambda: return lights_all->remote_values.is_on();
+                  then:
+                    - script.execute: led_groups_render
+                  else:
+                    # Restores US ambient power and saved relay RGB/brightness.
+                    - script.execute: led_groups_restore
 
   # ── Settings (entity_category: config → grouped under "Configuration") ────
   - id: sw_night_mode_suppress_vibration
@@ -206,4 +201,29 @@ switch:
     internal: false
     optimistic: true
     restore_mode: RESTORE_DEFAULT_ON
+
+  # When off, the relay LEDs keep showing the relay states over the Night Mode color.
+  # Needs the relays package; without it, this has no effect.
+  - id: sw_night_mode_suppress_relay_leds
+    name: "Night Mode - Suppress Relay LEDs"
+    platform: template
+    entity_category: config
+    icon: mdi:led-off
+    internal: false
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    on_turn_on:
+      then:
+        # Cover the relay LEDs with the Night Mode color again (after boot; the boot sequence applies it itself)
+        - if:
+            condition:
+              - binary_sensor.is_on: bs_boot_completed
+            then:
+              - script.execute: night_mode_apply
+    on_turn_off:
+      then:
+        - lambda: |-
+            #ifdef TX_ULTIMATE_EASY_HW_RELAYS
+            night_mode_relay_leds_paint->execute();
+            #endif  // TX_ULTIMATE_EASY_HW_RELAYS
 ...

@@ -35,9 +35,8 @@ button:
         - script.execute: vibrate
 
 esphome:
-  platformio_options:
-    build_flags:
-      - -D TX_ULTIMATE_EASY_HW_VIBRATION
+  build_flags:
+    - -D TX_ULTIMATE_EASY_HW_VIBRATION
 
 number:
   - id: nr_vibrating_duration
@@ -65,7 +64,7 @@ script:
       - lambda: |-
           // Configuration
           ESP_LOGCONFIG("${TAG_HW_VIBRATION}", "Touch - Vibration feedback: %s",
-                                              sl_touch_vibration_feedback->current_option());
+                                              sl_touch_vibration_feedback->current_option().c_str());
           ESP_LOGCONFIG("${TAG_HW_VIBRATION}", "Vibrate duration: %.0fms", nr_vibrating_duration->state);
           ESP_LOGCONFIG("${TAG_HW_VIBRATION}", "Vibrate max duration: ${vibration_max_duration}");
 
@@ -161,7 +160,9 @@ script:
               return false;  // No night mode: don't suppress — fall through to vibrate.
               #endif  // TX_ULTIMATE_EASY_NIGHT_MODE
           then:
-            []
+            # Suppressed. As this script runs in restart mode, a pulse that was still running has just been
+            # cancelled before its turn_off, so stop the motor here instead of leaving it to the safety cutoff.
+            - switch.turn_off: sw_vibration_motor
           else:
             - switch.turn_on: sw_vibration_motor
             - delay: !lambda return nr_vibrating_duration->state;

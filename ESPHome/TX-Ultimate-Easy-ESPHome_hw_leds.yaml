@@ -27,6 +27,11 @@ substitutions:
   LIGHT_TRANSITION_TURN_OFF: 0  # Transition time in msec
   LIGHT_BRIGHTNESS_TURN_ON: 0   # Brightness (1 to 100%, 0 to not set it)
 
+  # Gamma correction applied to all LED lights (ESPHome default: 2.8).
+  # Lower values (e.g. 1.8 to 2.2) keep more color resolution at low brightness,
+  # at the cost of a less linear perceived brightness curve. 0 disables it.
+  LIGHT_GAMMA_CORRECT: 2.8
+
   LIGHT_FULL_RESTORE_MODE: RESTORE_DEFAULT_OFF
   # Color and brightness are restored by the compact palette globals below.
   # Relay state remains authoritative for whether its indicator LEDs are on.
@@ -38,9 +43,51 @@ substitutions:
   TAG_HW_LEDS: tx_ultimate_easy.hw.leds
 
 esphome:
-  platformio_options:
-    build_flags:
-      - -D TX_ULTIMATE_EASY_HW_LEDS
+  build_flags:
+    - -D TX_ULTIMATE_EASY_HW_LEDS
+
+.light_partition_sides: &light_partition_sides
+  platform: partition
+  default_transition_length: ${default_transition_length}
+  gamma_correct: ${LIGHT_GAMMA_CORRECT}
+  disabled_by_default: false
+  entity_category: config
+  icon: mdi:palette
+  internal: false
+  restore_mode: ${LIGHT_SIDES_RESTORE_MODE}
+  effects:
+    - pulse:
+        name: "Pulse"
+        transition_length: 1s
+        update_interval: 1s
+    - pulse:
+        name: "Pulse - Slow"
+        transition_length: 2s
+        update_interval: 2s
+    - addressable_scan:
+        name: "Scan"
+        move_interval: 100ms
+        scan_width: 3
+    - addressable_twinkle:
+        name: "Twinkle"
+        twinkle_probability: 5%
+        progress_interval: 4ms
+    - addressable_random_twinkle:
+        name: "Random Twinkle"
+        twinkle_probability: 20%
+        progress_interval: 32ms
+    - addressable_fireworks:
+        name: "Fireworks"
+        update_interval: 32ms
+        spark_probability: 10%
+        use_random_color: false
+        fade_out_rate: 120
+    - addressable_flicker:
+        name: "Flicker"
+        update_interval: 16ms
+        intensity: 5%
+    - random:
+        name: "Random"
 
 globals:
   # Persistent format: 0xRRGGBBAA (AA is master brightness). Keeping one packed
@@ -109,8 +156,9 @@ light:
     pin: GPIO13
     restore_mode: ${LIGHT_FULL_RESTORE_MODE}
     platform: esp32_rmt_led_strip
-    rgb_order: GRB
+    channel_colors: GRB
     chipset: ws2812
+    gamma_correct: ${LIGHT_GAMMA_CORRECT}
     max_refresh_rate: 33ms
     use_psram: false
     # platform: neopixelbus
@@ -118,23 +166,43 @@ light:
     # variant: WS2811
 
   # Those lights are available based on the model selections
-  - &light_partition_with_effects
-    id: lights_all
+  - id: lights_all
     name: Lights (all)
     platform: partition
     default_transition_length: ${default_transition_length}
+    gamma_correct: ${LIGHT_GAMMA_CORRECT}
     internal: false
     restore_mode: ${LIGHT_SIDES_RESTORE_MODE}
-    on_turn_off:
-      # An overlapping whole-strip partition clears every physical pixel. Restore
-      # the independent US Top/Bottom states after that temporary override ends.
-      - if:
-          condition:
-            and:
-              - lambda: return ${1 if IS_US_MODEL else 0};
-              - binary_sensor.is_on: bs_boot_completed
-          then:
-            - script.execute: led_groups_restore
+    on_turn_on:
+      - lambda: |-
+          // Settle group/relay transitions before applying this whole-strip
+          // command. Keep selected group effects and requested states intact.
+          const auto settle = [](light::LightState *led) {
+            if (!led->is_transformer_active())
+              return;
+            auto call = led->make_call();
+            call.from_light_color_values(led->remote_values);
+            call.set_transition_length(0);
+            call.set_publish(false);
+            call.set_save(false);
+            call.perform();
+          };
+          for (auto *led : {light_bottom, light_left, light_right, light_top})
+            settle(led);
+          #ifdef TX_ULTIMATE_EASY_HW_RELAYS
+          for (auto *led : gb_lights_1->value())
+            settle(led);
+          for (auto *led : gb_lights_2->value())
+            settle(led);
+          #endif
+          #ifdef TX_ULTIMATE_EASY_NIGHT_MODE
+          night_mode_apply->stop();
+          night_mode_sync_leds->stop();
+          auto night_call = light_night_mode_leds->turn_off();
+          night_call.set_transition_length(0);
+          night_call.perform();
+          #endif
+          led_groups_render->execute();
     effects:
       - addressable_rainbow:
           name: "Rainbow"
@@ -179,54 +247,40 @@ light:
       - id: light_full
         from: 0
         to: ${LIGHT_MAX_ADDR}
+    on_turn_off:
+      then:
+        # The full-strip partition must finish fading before another partition
+        # repaints it. Re-check the target in case it was turned back on meanwhile.
+        - wait_until:
+            condition:
+              lambda: return !lights_all->is_transformer_active();
+            timeout: 10s
+        - lambda: |-
+            if (!bs_boot_completed->state || lights_all->remote_values.is_on())
+              return;
+            #ifdef TX_ULTIMATE_EASY_NIGHT_MODE
+            if (sw_night_mode->state) {
+              night_mode_apply->execute();
+              return;
+            }
+            #endif
+            #if TX_ULTIMATE_EASY_IS_US_MODEL
+            led_groups_restore->execute();
+            #elif defined(TX_ULTIMATE_EASY_HW_RELAYS)
+            show_relay_status->execute();
+            #endif
 
-  - &light_partition_sides
-    id: light_bottom
+  - id: light_bottom
     name: Light - Bottom
-    platform: partition
-    disabled_by_default: false
-    entity_category: config
-    icon: mdi:palette
-    default_transition_length: ${default_transition_length}
-    restore_mode: ${LIGHT_SIDES_RESTORE_MODE}
-    internal: false
+    <<: *light_partition_sides
     on_state:
-      - script.execute:
-          id: led_group_save
-          group: 0
-    effects:
-      - pulse:
-          name: "Pulse"
-          transition_length: 1s
-          update_interval: 1s
-      - pulse:
-          name: "Pulse - Slow"
-          transition_length: 2s
-          update_interval: 2s
-      - addressable_scan:
-          name: "Scan"
-          move_interval: 100ms
-          scan_width: 3
-      - addressable_twinkle:
-          name: "Twinkle"
-          twinkle_probability: 5%
-          progress_interval: 4ms
-      - addressable_random_twinkle:
-          name: "Random Twinkle"
-          twinkle_probability: 20%
-          progress_interval: 32ms
-      - addressable_fireworks:
-          name: "Fireworks"
-          update_interval: 32ms
-          spark_probability: 10%
-          use_random_color: false
-          fade_out_rate: 120
-      - addressable_flicker:
-          name: "Flicker"
-          update_interval: 16ms
-          intensity: 5%
-      - random:
-          name: "Random"
+      - if:
+          condition:
+            lambda: return !id(led_groups_restoring);
+          then:
+            - script.execute:
+                id: led_group_save
+                group: 0
     segments:
       - id: light_full
         from: ${6 if IS_EU_MODEL else 9}
@@ -242,20 +296,29 @@ light:
     red: out_led_palette_all_red
     green: out_led_palette_all_green
     blue: out_led_palette_all_blue
+    gamma_correct: ${LIGHT_GAMMA_CORRECT}
     disabled_by_default: false
     entity_category: config
     icon: mdi:palette-swatch
     restore_mode: ALWAYS_ON
     on_state:
-      - script.execute: led_palette_all_save
+      - if:
+          condition:
+            lambda: return !id(led_groups_restoring);
+          then:
+            - script.execute: led_palette_all_save
 
   - id: light_left
     name: Light - Left
     <<: *light_partition_sides
     on_state:
-      - script.execute:
-          id: led_group_save
-          group: 1
+      - if:
+          condition:
+            lambda: return !id(led_groups_restoring);
+          then:
+            - script.execute:
+                id: led_group_save
+                group: 1
     segments:
       - id: light_full
         from: ${13 if IS_EU_MODEL else 15}
@@ -265,9 +328,13 @@ light:
     name: Light - Right
     <<: *light_partition_sides
     on_state:
-      - script.execute:
-          id: led_group_save
-          group: 2
+      - if:
+          condition:
+            lambda: return !id(led_groups_restoring);
+          then:
+            - script.execute:
+                id: led_group_save
+                group: 2
     segments:
       - id: light_full
         from: ${27 if IS_EU_MODEL else 31}
@@ -281,9 +348,13 @@ light:
     name: Light - Top
     <<: *light_partition_sides
     on_state:
-      - script.execute:
-          id: led_group_save
-          group: 3
+      - if:
+          condition:
+            lambda: return !id(led_groups_restoring);
+          then:
+            - script.execute:
+                id: led_group_save
+                group: 3
     segments:
       - id: light_full
         from: ${20 if IS_EU_MODEL else 25}
@@ -328,15 +399,8 @@ script:
           led_groups_flush->execute();
           ESP_LOGD("${TAG_HW_LEDS}", "Saved one palette for all LED groups");
 
-          #ifdef TX_ULTIMATE_EASY_NIGHT_MODE
-          if (sw_night_mode->state) {
-            // Keep Night Mode visually authoritative. The new group palette will
-            // be rendered by show_relay_status when Night Mode is disabled.
-            night_mode_apply->execute();
-            return;
-          }
-          #endif
-
+          // Restore the configuration entities too, then repaint whichever
+          // whole-strip override is active (including its relay overlay).
           led_groups_restore->execute();
 
   - id: led_group_save
@@ -409,21 +473,17 @@ script:
           ESP_LOGD("${TAG_HW_LEDS}", "Saved LED group %" PRIu8 " palette", group);
           led_groups_flush->execute();
 
-          #ifdef TX_ULTIMATE_EASY_NIGHT_MODE
-          // Changing a group while night mode is active updates its saved setting,
-          // but night mode remains visually authoritative until it is disabled.
-          if (sw_night_mode->state)
-            night_mode_apply->execute();
-          #endif
-
-          #ifdef TX_ULTIMATE_EASY_HW_RELAYS
-          // Repaint immediately so changing the palette does not leave the whole
-          // side lit; each segment returns to the corresponding relay state.
-          #ifdef TX_ULTIMATE_EASY_NIGHT_MODE
-          if (!sw_night_mode->state)
-          #endif
-            show_relay_status->execute();
-          #endif
+          // Cancel the group's transition before repainting. Otherwise it would
+          // keep writing over Night Mode or the relay renderer on later loops.
+          // The target is already published; do not enqueue another save callback
+          // or change the logical state of any other configuration entity.
+          auto call = configured_light->make_call();
+          call.from_light_color_values(configured_light->remote_values);
+          call.set_transition_length(0);
+          call.set_publish(false);
+          call.set_save(false);
+          call.perform();
+          led_groups_render->execute();
 
   - id: led_groups_flush
     mode: restart
@@ -486,16 +546,36 @@ script:
           value: 'true'
       - script.execute: led_groups_apply_all
       - script.wait: led_groups_apply_all
-      # Let all on_state callbacks caused by the calls above drain before saving is
-      # re-enabled. This also keeps boot-time partition changes out of NVS.
-      - delay: 50ms
+      # on_state checks the guard before enqueueing callbacks, so our synchronous
+      # restore calls cannot enter the save queue. Re-enable saving immediately;
+      # a later real color-picker command must never be dropped by a time window.
       - globals.set:
           id: led_groups_restoring
           value: 'false'
-      # This final repaint makes the boot order deterministic: even if the palette
-      # restore briefly turned a whole side off, every relay segment now returns to
-      # its restored switch state using the saved RGB/brightness values.
+      - script.execute: led_groups_render
+
+  - id: led_groups_render
+    mode: restart
+    then:
+      # Let physical group updates finish and coalesce rapid picker changes.
+      # Persistence stays enabled while this visual-only repaint is pending.
+      - delay: 20ms
+      # Reapply whole-strip commands before Night Mode or relay indicators.
+      # Independently selected group effects retain their existing lifecycle.
       - lambda: |-
+          if (lights_all->remote_values.is_on()) {
+            auto call = lights_all->make_call();
+            call.from_light_color_values(lights_all->remote_values);
+            call.set_transition_length(0);
+            call.perform();
+            return;
+          }
+          #ifdef TX_ULTIMATE_EASY_NIGHT_MODE
+          if (sw_night_mode->state) {
+            night_mode_apply->execute();
+            return;
+          }
+          #endif
           #ifdef TX_ULTIMATE_EASY_HW_RELAYS
           show_relay_status->execute();
           #endif

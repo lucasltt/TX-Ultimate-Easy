@@ -19,6 +19,12 @@ substitutions:
   relay_3_mode: switch  # 'switch', 'light', or 'disabled'
   relay_4_mode: switch  # 'switch', 'light', or 'disabled'
 
+  relay_1_pulse_time: '0'  # 0 - pulse disabled, otherwise time in seconds to turn_off
+  relay_2_pulse_time: '0'  # 0 - pulse disabled, otherwise time in seconds to turn_off
+  relay_3_pulse_time: '0'  # 0 - pulse disabled, otherwise time in seconds to turn_off
+  relay_4_pulse_time: '0'  # 0 - pulse disabled, otherwise time in seconds to turn_off
+  pulse_time_internal: true
+
   RELAY_1_MODE_LOWER: ${ relay_1_mode | lower }
   RELAY_2_MODE_LOWER: ${ relay_2_mode | lower }
   RELAY_3_MODE_LOWER: ${ relay_3_mode | lower }
@@ -43,9 +49,8 @@ substitutions:
   TAG_HW_RELAYS: tx_ultimate_easy.hw.relays
 
 esphome:
-  platformio_options:
-    build_flags:
-      - -D TX_ULTIMATE_EASY_HW_RELAYS
+  build_flags:
+    - -D TX_ULTIMATE_EASY_HW_RELAYS
 
 globals:
   - id: boot_initialization_relays
@@ -84,6 +89,13 @@ globals:
   - id: relay_4_state
     type: bool
     initial_value: 'false'
+
+.light_partition_relays: &light_partition_relays
+  platform: partition
+  disabled_by_default: false
+  default_transition_length: ${default_transition_length}
+  gamma_correct: ${LIGHT_GAMMA_CORRECT}
+  restore_mode: ${RELAYS_LIGHT_PARTITION_RESTORE_MODE}
 
 light:
   # These lights are used for the physical relays to be shown as lights
@@ -153,14 +165,10 @@ light:
             show_relay_status->execute();
 
   # These lights are used to indicate relay's statuses
-  - &light_partition_relays
-    id: light_rl_1_1_${LIGHT_MODE_BOTTOM_OR_LEFT_TEXT}
+  - id: light_rl_1_1_${LIGHT_MODE_BOTTOM_OR_LEFT_TEXT}
     name: Light - Relay 1 of 1 (${LIGHT_MODE_BOTTOM_OR_LEFT_TEXT})
-    platform: partition
     internal: ${not expose_relays_leds_to_ha or gang_count != 1}
-    disabled_by_default: false
-    default_transition_length: ${default_transition_length}
-    restore_mode: ${RELAYS_LIGHT_PARTITION_RESTORE_MODE}
+    <<: *light_partition_relays
     segments:
       - id: light_full
         from: ${9 if IS_EU_MODEL else 15}
@@ -584,13 +592,24 @@ script:
       state: bool
     then:
       - lambda: |-
-          // Night mode holds the LED state — skip all automatic relay-triggered updates.
+          // Night mode holds the LED state — skip all automatic relay-triggered updates, unless the relay
+          // LEDs are shown over the Night Mode color. They are then repainted together, in a single pass.
           #ifdef TX_ULTIMATE_EASY_NIGHT_MODE
           if (sw_night_mode->state) {
-            ESP_LOGV("${TAG_HW_RELAYS}", "Night mode active - skipping LED update");
+            if (sw_night_mode_suppress_relay_leds->state) {
+              ESP_LOGV("${TAG_HW_RELAYS}", "Night mode active - skipping LED update");
+            } else {
+              ESP_LOGV("${TAG_HW_RELAYS}", "Night mode active - repainting relay LEDs");
+              night_mode_relay_leds_paint->execute();
+            }
             return;
           }
           #endif  // TX_ULTIMATE_EASY_NIGHT_MODE
+
+          if (lights_all->remote_values.is_on()) {
+            ESP_LOGV("${TAG_HW_RELAYS}", "Lights (all) is on - skipping relay LED update");
+            return;
+          }
 
           ESP_LOGV("${TAG_HW_RELAYS}", "script: light_set_state");
           ESP_LOGV("${TAG_HW_RELAYS}", "  light_group: %" PRIu8, light_group);
@@ -668,6 +687,92 @@ script:
               break;
           }
 
+  # Shows the relay LEDs over the Night Mode color ("Night Mode - Suppress Relay LEDs" turned off).
+  # The Night Mode color covers the whole strip, so a relay LED turned off would leave a dark gap in it.
+  # Instead, all LEDs are repainted in one pass: the Night Mode color first, then the LEDs of the relays that are on.
+  - id: night_mode_relay_leds_paint
+    mode: restart
+    then:
+      # Collapses the calls of one update for all relays (e.g. from show_relay_status) into a single repaint.
+      - delay: 20ms
+      # Waits for a Night Mode color transition (e.g. Night Mode being turned on), which would paint over the relay LEDs.
+      - wait_until:
+          condition:
+            lambda: |-
+              #ifdef TX_ULTIMATE_EASY_NIGHT_MODE
+              return !light_night_mode_leds->is_transformer_active();
+              #else   // TX_ULTIMATE_EASY_NIGHT_MODE
+              return true;
+              #endif  // TX_ULTIMATE_EASY_NIGHT_MODE
+          timeout: 2s
+      - lambda: |-
+          #ifdef TX_ULTIMATE_EASY_NIGHT_MODE
+          if (!sw_night_mode->state || sw_night_mode_suppress_relay_leds->state)
+            return;
+          // As in show_relay_status, the LEDs are only painted after boot (boot_done repaints them)
+          if (!bs_boot_completed->state)
+            return;
+          // "Lights (all)" takes precedence: Night Mode leaves it untouched
+          if (lights_all->remote_values.is_on()) {
+            ESP_LOGV("${TAG_HW_RELAYS}", "Lights (all) is on - skipping the Night Mode relay LEDs");
+            return;
+          }
+
+          const bool relay_states[] = {id(relay_1_state), id(relay_2_state), id(relay_3_state), id(relay_4_state)};
+          select::Select *light_modes[] = {sl_relay_1_light_mode, sl_relay_2_light_mode,
+                                           sl_relay_3_light_mode, sl_relay_4_light_mode};
+          const std::vector<light::LightState *> *groups[] = {&id(gb_lights_1), &id(gb_lights_2)};
+          #if TX_ULTIMATE_EASY_IS_EU_MODEL
+          const uint32_t palettes[] = {id(led_bottom_state), id(led_top_state)};
+          #else
+          const uint32_t palettes[] = {id(led_left_state), id(led_right_state)};
+          #endif
+
+          // Without a transition, each light writes to the strip as soon as its call is performed, so the order
+          // below is what is shown: LEDs of relays that are off, the Night Mode color, then LEDs of relays that are on.
+          for (const bool lit_pass : {false, true}) {
+            if (lit_pass) {
+              const light::LightColorValues &night = light_night_mode->current_values;
+              auto call = light_night_mode_leds->turn_on();
+              call.set_rgb(night.get_red(), night.get_green(), night.get_blue());
+              call.set_brightness(night.get_brightness());
+              call.set_transition_length(0);
+              call.perform();
+            }
+            for (uint8_t i = 0; i < ${gang_count}; i++) {
+              const std::string light_mode = light_modes[i]->current_option();
+              const bool group_enabled[] = {
+                  light_mode == "${LIGHT_MODE_BOTTOM_OR_LEFT_TEXT}" || light_mode == "${LIGHT_MODE_BOTH_TEXT}",
+                  light_mode == "${LIGHT_MODE_TOP_OR_RIGHT_TEXT}" || light_mode == "${LIGHT_MODE_BOTH_TEXT}"};
+              for (uint8_t group = 0; group < 2; group++) {
+                if (i >= groups[group]->size())
+                  continue;
+                const bool lit = relay_states[i] && group_enabled[group];
+                if (lit != lit_pass)
+                  continue;
+                light::LightState *led = (*groups[group])[i];
+                if (lit) {
+                  ESP_LOGV("${TAG_HW_RELAYS}", "Night mode - showing light %" PRIu8 " for Relay %" PRIu8,
+                           group + 1, i + 1);
+                  auto call = led->turn_on();
+                  const uint32_t packed = palettes[group];
+                  call.set_rgb(((packed >> 24) & 0xFF) / 255.0f,
+                               ((packed >> 16) & 0xFF) / 255.0f,
+                               ((packed >> 8) & 0xFF) / 255.0f);
+                  call.set_brightness((packed & 0xFF) / 255.0f);
+                  call.set_transition_length(0);
+                  call.perform();
+                } else if (led->remote_values.is_on()) {
+                  auto call = led->turn_off();
+                  call.set_transition_length(0);
+                  call.perform();
+                }
+              }
+            }
+          }
+          ESP_LOGD("${TAG_HW_RELAYS}", "Night mode - relay LEDs repainted");
+          #endif  // TX_ULTIMATE_EASY_NIGHT_MODE
+
   - id: show_relay_status
     mode: restart
     then:
@@ -728,23 +833,46 @@ script:
                   }
                 }
 
+  - id: pulse_1_delay
+    mode: restart
+    then:
+      - delay: !lambda 'return id(nr_pulse_1_time).state * 1000;'
+      - lambda: id(sw_relay_1).turn_off();
+  - id: pulse_2_delay
+    mode: restart
+    then:
+      - delay: !lambda 'return id(nr_pulse_2_time).state * 1000;'
+      - lambda: id(sw_relay_2).turn_off();
+  - id: pulse_3_delay
+    mode: restart
+    then:
+      - delay: !lambda 'return id(nr_pulse_3_time).state * 1000;'
+      - lambda: id(sw_relay_3).turn_off();
+  - id: pulse_4_delay
+    mode: restart
+    then:
+      - delay: !lambda 'return id(nr_pulse_4_time).state * 1000;'
+      - lambda: id(sw_relay_4).turn_off();
+
+.relay_light_mode: &relay_light_mode
+  platform: template
+  options:
+    - "${LIGHT_MODE_DISABLED_TEXT}"
+    - "${LIGHT_MODE_BOTTOM_OR_LEFT_TEXT}"
+    - "${LIGHT_MODE_TOP_OR_RIGHT_TEXT}"
+    - "${LIGHT_MODE_BOTH_TEXT}"
+  initial_option: "${LIGHT_MODE_BOTTOM_OR_LEFT_TEXT}"
+  optimistic: true
+  disabled_by_default: false
+  entity_category: config
+  icon: mdi:dots-square
+
 select:
-  - &relay_light_mode
-    id: sl_relay_1_light_mode
+  - id: sl_relay_1_light_mode
     name: Relay 1 light mode
-    platform: template
-    options:
-      - "${LIGHT_MODE_DISABLED_TEXT}"
-      - "${LIGHT_MODE_BOTTOM_OR_LEFT_TEXT}"
-      - "${LIGHT_MODE_TOP_OR_RIGHT_TEXT}"
-      - "${LIGHT_MODE_BOTH_TEXT}"
-    initial_option: "${LIGHT_MODE_BOTTOM_OR_LEFT_TEXT}"
-    optimistic: true
     restore_value: ${gang_count >= 1}
     internal: ${gang_count < 1}
-    entity_category: config
-    disabled_by_default: false
-    icon: mdi:dots-square
+    <<: *relay_light_mode
     on_value:
       - lambda: |-
           // Handle mode transitions (only after boot is complete)
@@ -894,6 +1022,63 @@ select:
 
           previous_mode = current_mode;
 
+.number_pulse_time_base: &number_pulse_time_base
+  restore_value: true
+  optimistic: true
+  device_class: 'duration'
+  entity_category: 'config'
+  unit_of_measurement: 's'
+  icon: 'mdi:clock-end'
+  mode: box
+  min_value: 0
+  max_value: 3600
+  step: 1
+
+number:
+  - platform: template
+    id: nr_pulse_1_time
+    name: "Relay 1 Pulse Time"
+    initial_value: ${relay_1_pulse_time}
+    internal: ${SL_RELAY_1_MODE != 1 or gang_count < 1 or pulse_time_internal}
+    <<: *number_pulse_time_base
+    on_value_range:
+      below: 0
+      then:
+        - script.stop: pulse_1_delay
+
+  - platform: template
+    id: nr_pulse_2_time
+    name: "Relay 2 Pulse Time"
+    initial_value: ${relay_2_pulse_time}
+    internal: ${SL_RELAY_2_MODE != 1 or gang_count < 2 or pulse_time_internal}
+    <<: *number_pulse_time_base
+    on_value_range:
+      below: 0
+      then:
+        - script.stop: pulse_2_delay
+
+  - platform: template
+    id: nr_pulse_3_time
+    name: "Relay 3 Pulse Time"
+    initial_value: ${relay_3_pulse_time}
+    internal: ${SL_RELAY_3_MODE != 1 or gang_count < 3 or pulse_time_internal}
+    <<: *number_pulse_time_base
+    on_value_range:
+      below: 0
+      then:
+        - script.stop: pulse_3_delay
+
+  - platform: template
+    id: nr_pulse_4_time
+    name: "Relay 4 Pulse Time"
+    initial_value: ${relay_4_pulse_time}
+    internal: ${SL_RELAY_4_MODE != 1 or gang_count < 4 or pulse_time_internal}
+    <<: *number_pulse_time_base
+    on_value_range:
+      below: 0
+      then:
+        - script.stop: pulse_4_delay
+
 switch:
   - id: sw_relay_1
     name: Relay 1
@@ -905,9 +1090,14 @@ switch:
     turn_on_action:
       - lambda: id(relay_1_state) = true;
       - light.turn_on: light_output_1
+      - lambda: if (id(pulse_1_delay).is_running()) id(pulse_1_delay).execute();
     turn_off_action:
       - lambda: id(relay_1_state) = false;
       - light.turn_off: light_output_1
+    on_turn_on:
+      - lambda: if (id(nr_pulse_1_time).state > 0) id(pulse_1_delay).execute();
+    on_turn_off:
+      - lambda: id(pulse_1_delay).stop();
 
   - id: sw_relay_2
     name: Relay 2
@@ -919,9 +1109,14 @@ switch:
     turn_on_action:
       - lambda: id(relay_2_state) = true;
       - light.turn_on: light_output_2
+      - lambda: if (id(pulse_2_delay).is_running()) id(pulse_2_delay).execute();
     turn_off_action:
       - lambda: id(relay_2_state) = false;
       - light.turn_off: light_output_2
+    on_turn_on:
+      - lambda: if (id(nr_pulse_2_time).state > 0) id(pulse_2_delay).execute();
+    on_turn_off:
+      - lambda: id(pulse_2_delay).stop();
 
   - id: sw_relay_3
     name: Relay 3
@@ -933,9 +1128,14 @@ switch:
     turn_on_action:
       - lambda: id(relay_3_state) = true;
       - light.turn_on: light_output_3
+      - lambda: if (id(pulse_3_delay).is_running()) id(pulse_3_delay).execute();
     turn_off_action:
       - lambda: id(relay_3_state) = false;
       - light.turn_off: light_output_3
+    on_turn_on:
+      - lambda: if (id(nr_pulse_3_time).state > 0) id(pulse_3_delay).execute();
+    on_turn_off:
+      - lambda: id(pulse_3_delay).stop();
 
   - id: sw_relay_4
     name: Relay 4
@@ -947,7 +1147,12 @@ switch:
     turn_on_action:
       - lambda: id(relay_4_state) = true;
       - light.turn_on: light_output_4
+      - lambda: if (id(pulse_4_delay).is_running()) id(pulse_4_delay).execute();
     turn_off_action:
       - lambda: id(relay_4_state) = false;
       - light.turn_off: light_output_4
+    on_turn_on:
+      - lambda: if (id(nr_pulse_4_time).state > 0) id(pulse_4_delay).execute();
+    on_turn_off:
+      - lambda: id(pulse_4_delay).stop();
 ...

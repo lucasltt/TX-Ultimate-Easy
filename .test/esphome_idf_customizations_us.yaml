@@ -1,0 +1,11 @@
+---
+substitutions:
+  name: tx-custom-us
+  friendly_name: TX Custom US
+  device_format: US
+  gang_count: 4
+  LIGHT_GAMMA_CORRECT: 2.0
+
+packages:
+  customizations: !include customizations_common.yaml
+...

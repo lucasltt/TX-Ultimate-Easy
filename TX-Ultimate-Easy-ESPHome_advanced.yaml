@@ -20,8 +20,8 @@ wifi:
 
 packages:
   remote_package:
-    url: https://github.com/edwardtfn/TX-Ultimate-Easy
-    ref: stable  # Or you can specify a version, like `ref: v2024.12.6` or `ref: latest` to the latest non-stable
+    url: https://github.com/lucasltt/TX-Ultimate-Easy
+    ref: main  # Use a commit from this fork to pin the firmware and its custom LED controls.
     refresh: 5min
     files:
       # Core (essential) packages - Do not disable these unless you know what you're doing
@@ -34,6 +34,7 @@ packages:
       # Optional functionality - Can be enabled/disabled as needed
       - ESPHome/TX-Ultimate-Easy-ESPHome_hw_relays.yaml       # Relay control
       - ESPHome/TX-Ultimate-Easy-ESPHome_hw_vibration.yaml    # Haptic feedback
+      # - ESPHome/TX-Ultimate-Easy-ESPHome_cover.yaml         # Cover (requires 2+ gangs, see docs/cover.md)
 
       # Audio options (use none or choose only one - using both will fail)
       - ESPHome/TX-Ultimate-Easy-ESPHome_media_player.yaml    # Media player (Recommended for most users)

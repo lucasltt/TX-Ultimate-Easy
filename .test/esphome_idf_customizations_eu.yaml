@@ -1,0 +1,10 @@
+---
+substitutions:
+  name: tx-custom-eu
+  friendly_name: TX Custom EU
+  device_format: EU
+  gang_count: 3
+
+packages:
+  customizations: !include customizations_common.yaml
+...

@@ -1,5 +1,14 @@
 # TX Ultimate Easy
 
+This fork combines upstream **2026.11.2** with persistent LED palettes and unified touch actions.
+Use packages from **lucasltt/TX-Ultimate-Easy**, branch `main`, to include these customizations.
+The external C++ component stays pinned to the matching upstream version.
+
+The four side palettes and **LED Palette - All** retain color and brightness across reboots.
+Palette controls are enabled by default under Configuration in Home Assistant; relay indicators follow
+their relays. On US devices, Top and Bottom also retain independent on/off states after a reboot,
+Night Mode, or a temporary **Lights (all)** override.
+
 [![Version][version-shield]](https://github.com/edwardtfn/TX-Ultimate-Easy/tags)
 [![GitHub Activity][commits-shield]](https://github.com/edwardtfn/TX-Ultimate-Easy/commits/main)
 [![License][license-shield]](LICENSE)
@@ -35,7 +44,7 @@ Starting with version `2025.12.2`, device configuration has moved from UI select
 
 ### Requirements
 
-- **ESPHome 2025.11.0 or later** (older versions will not compile)
+- **ESPHome 2026.8.0 or later** (older versions will not compile)
 - Updated YAML configuration with required substitutions (see below)
 
 ### Required Changes
@@ -65,8 +74,8 @@ While this moves slightly away from our "Easy" philosophy of pure UI configurati
 ### Migration Guide
 
 1. **Update ESPHome** (if needed):
-   - Ensure you're running ESPHome 2025.11.0 or later
-   - Update via Home Assistant: Settings → Add-ons → ESPHome → Update
+   - Ensure you're running ESPHome 2026.8.0 or later
+   - Update via Home Assistant: Settings → Apps → ESPHome Device Builder → Update
 2. Open your ESPHome configuration file
 3. Add the **new** substitutions to your **existing** `substitutions:` section:
    - `device_format: EU` or `model: US` (required)
@@ -79,7 +88,7 @@ While this moves slightly away from our "Easy" philosophy of pure UI configurati
 The compiler will provide clear error messages if required substitutions are missing or invalid.
 
 > [!WARNING]
-> ESPHome builder v2025.11.0+ is required
+> ESPHome builder v2026.8.0+ is required
 
 ## Framework Migration to ESP-IDF
 
@@ -138,7 +147,7 @@ device integration rather than implementing its own automation tools.
 
 TX Ultimate Easy uses Home Assistant's native Events system for reliable automation triggers.
 While sensors show the current state (e.g., button pressed/not pressed),
-events capture-specific actions like clicks, swipes, and long presses.
+events capture-specific actions like clicks, swipes, and long-presses.
 
 For more details, please refer to our **[Events docs](docs/events.md)**.
 
@@ -154,8 +163,9 @@ For more details, please refer to our **[Events docs](docs/events.md)**.
   Example: Toggle relay state with each press, independent of Home Assistant
 - **Touch - Unified button action**: A persistent virtual switch, off by default. When enabled,
   double/multiple clicks, long presses, and multi-touch reuse the standard configured button action.
-  Swipe gestures remain separate events and never run the standard button action. Multi-touch uses
+  In normal click mode, swipe gestures remain separate events and never run the standard button action. Multi-touch uses
   the last valid button pressed because its UART release packet does not identify a reliable button.
+- **Cover open / Cover close**: Local control of a cover, available when the [cover package](docs/cover.md) is installed
 
 #### Automation
 All device behaviors can be customized through Home Assistant automations without relying on local device triggers.
@@ -173,12 +183,14 @@ suppresses vibration and click-sound feedback. The state survives reboots.
 | Night Mode - Color | Light | Off | Set the LED color and brightness used in night mode |
 | Night Mode - Suppress Vibration | Switch (config) | On | Block haptic feedback while night mode is active |
 | Night Mode - Suppress Sound | Switch (config) | On | Block click sounds while night mode is active |
+| Night Mode - Suppress Relay LEDs | Switch (config) | On | Turn off to keep showing the relay LEDs over the night mode color |
 
 **Usage:**
 1. Set **Night Mode - Color** to your desired color and brightness
-2. Enable the **Night Mode** switch — the color is snapshotted and the LEDs lock in
-3. Toggle the suppression switches under *Configuration* to allow or block vibration/sound
-4. To change the color: disable Night Mode, adjust **Night Mode - Color**, then re-enable — this re-snapshots the color and persists it across reboots
+2. Enable the **Night Mode** switch — the LEDs lock to that color
+3. Toggle the suppression switches under *Configuration* to allow or block vibration/sound,
+   or to show the relay LEDs: relays that are on are then shown as usual, and the night mode color fills the rest
+4. To change the color, adjust **Night Mode - Color** at any time — while Night Mode is on, the LEDs follow the new color right away, and the color is kept across reboots
 5. Disable the switch to restore normal relay indicator behavior — **Lights (all)** is unaffected by night mode
 
 ## Key Features
@@ -211,7 +223,7 @@ Before getting started, ensure you have:
 
 1. A Sonoff TX Ultimate device
 2. Home Assistant installation
-3. ESPHome (could be as an add-on to Home Assistant - version 2025.11.0 or later required)
+3. ESPHome (could be as an app in Home Assistant - version 2026.8.0 or later required)
 4. Basic knowledge of Home Assistant
 
 ## Installation
@@ -220,11 +232,11 @@ Follow these steps to get your TX Ultimate device up and running with ESPHome.
 
 ### ESPHome Integration Setup
 
-1. Install the ESPHome add-on in Home Assistant if not already installed:
-   - Go to Settings → Add-ons → Add-on Store
-   - Search for "ESPHome" 
+1. Install the ESPHome Device Builder app in Home Assistant if not already installed:
+   - Go to Settings → Apps and open the app store
+   - Search for "ESPHome"
    - Click Install
-2. Start the ESPHome add-on and verify it's running
+2. Start the ESPHome Device Builder app and verify it's running
 3. Access ESPHome dashboard through Home Assistant
 
 ### Setup Device
@@ -246,19 +258,19 @@ Follow these steps to get your TX Ultimate device up and running with ESPHome.
 
    packages:
      remote_package:
-       url: https://github.com/edwardtfn/TX-Ultimate-Easy
-       ref: main  # Or you can specify a version tag for controlled updates, like `ref: v2024.12.2`
+       url: https://github.com/lucasltt/TX-Ultimate-Easy
+       ref: main  # Or pin a commit from this fork for controlled updates.
        refresh: 5min
        files:
          - ESPHome/TX-Ultimate-Easy-ESPHome_core.yaml                  # Core (essential) packages
          - ESPHome/TX-Ultimate-Easy-ESPHome_standard.yaml              # Non-essential, but recommended packages
    ```
-   You can also use a specific version tag for better control over updates:
+   For controlled updates, use a commit from this fork that includes the customizations:
    ```yaml
-   ref: v2024.12.2  # Using specific version for controlled updates
+   ref: YOUR_FORK_COMMIT_SHA
    ```
     **Notes:**
-      - [Click here](https://github.com/edwardtfn/TX-Ultimate-Easy/tags) for a full list of versions available.
+      - [Fork history](https://github.com/lucasltt/TX-Ultimate-Easy/commits/main) lists commits with the customizations.
       - [Click here](TX-Ultimate-Easy-ESPHome.yaml)
         for the latest version of this yaml.
 5. Click "Save" and then "Install"
@@ -307,6 +319,50 @@ Add the ESP-NOW package so one switch can toggle relays on another switch direct
 Configuration is done via YAML substitutions (target MAC and relay per button).
 For setup, see **[ESP-NOW docs](docs/espnow.md)**.
 
+#### Cover (blinds, shutters, curtains)
+
+Add the cover package so two relays drive a motorized cover, with a software interlock between both directions.
+The cover is exposed to Home Assistant as a `cover` entity and can be controlled locally from the buttons.
+Requires a 2, 3 or 4-gang device. For setup, see **[Cover docs](docs/cover.md)**.
+
+#### Instant Click Mode
+By default, a button click is only acted upon after the touch is released and the multi-click window expires,
+so the firmware can tell a single click from a double-click or a long-press.
+Instant click mode removes that wait: the click action fires the moment your finger touches the panel.
+
+To enable it, add the substitution to your device configuration and re-flash:
+
+```yaml
+substitutions:
+  instant_click_mode: true
+```
+
+This is a compile-time option. It cannot be changed from Home Assistant, and the device must be recompiled and
+uploaded for a change to take effect. The active mode is reported in the boot log by `dump_config`.
+
+**What changes when instant click mode is on:**
+
+| Behaviour | Normal mode | Instant click mode |
+|-----------|-------------|--------------------|
+| Relay toggle | On release, after the multi-click delay | On touch-down |
+| `click` event | Fired after the multi-click delay, `count` may be higher than 1 | Fired on touch-down, `count` is always 1 |
+| `double_click` / `multiple-click` events | Available | Never fired |
+| `long_press` event | Available | Never fired |
+| **Button multi-click delay** number entity | Applies to buttons | Ignored by buttons |
+| Repeated presses of the same button | Counted as multi-click | Ignored for 500 ms after the previous accepted press |
+
+The 500 ms window is tracked per button, so pressing button 1 and then button 2 in quick succession works normally;
+only repeats of the same button within the window are suppressed.
+
+> [!WARNING]
+> Because the action fires on touch-down, a swipe or a multi-touch gesture that starts over a button region will
+> toggle that relay before the panel reports the gesture. The swipe and multi-touch guards cannot suppress it.
+> Swipe and multi-touch events themselves are unaffected and still reach Home Assistant.
+
+> [!NOTE]
+> Automations that rely on double-click or long-press on the buttons will stop working while this mode is enabled.
+> Swipes remain available as an alternative gesture. ESP-NOW is compatible: remote toggles are also sent on touch-down.
+
 ### Advanced Settings
 For more granular control over components,
 you can use our [advanced configuration template](TX-Ultimate-Easy-ESPHome_advanced.yaml).
@@ -326,8 +382,8 @@ substitutions:
 
 packages:
   remote_package:
-    url: https://github.com/edwardtfn/TX-Ultimate-Easy
-    ref: main  # Or you can specify a version tag for controlled updates, like `ref: v2024.12.2`
+    url: https://github.com/lucasltt/TX-Ultimate-Easy
+    ref: main  # Or pin a commit from this fork for controlled updates.
     refresh: 5min
     files:
       # Core (essential) packages
@@ -350,6 +406,25 @@ packages:
 
 > [!NOTE]
 > Use the advanced configuration with caution. Excluding core packages may cause instability or reduced functionality.
+
+#### LED Gamma Correction
+
+All LED lights use the ESPHome default gamma correction of `2.8`.
+The LEDs have 8-bit resolution per color channel, so at low brightness each channel has only a few usable levels left after gamma correction.
+In that range, colors mixing channels with different intensities (e.g. orange or warm white) cannot be rendered accurately.
+
+Starting with ESPHome `2026.9.0`, a non-zero color channel is never rounded down to off.
+Previously, the weaker channels of a mixed color were switched off at low brightness; now they stay at the lowest level,
+which can shift the resulting color (e.g. a dim orange may look yellow).
+
+If you prefer more color accuracy at low brightness, you can lower the gamma correction for all LED lights with a substitution:
+
+```yaml
+substitutions:
+  LIGHT_GAMMA_CORRECT: 2.0  # Default: 2.8 (lower values keep more color resolution at low brightness)
+```
+
+Lower values make low brightness levels appear brighter, so you may need to readjust brightness in your automations and in Night Mode.
 
 ### Device Flashing
 
@@ -413,7 +488,7 @@ Note: While these guides may use different firmware, the physical flashing proce
 
 #### Subsequent Updates
 After initial flashing, all future updates can be done wirelessly (OTA)
-through the ESPHome dashboard in your ESPHome add-on.
+through the ESPHome dashboard in your ESPHome Device Builder app.
 
 ### Home Assistant Integration
 
